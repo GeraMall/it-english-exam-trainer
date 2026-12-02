@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#234787">
   <title>Английский для ИТ · Экзаменационный тренажёр</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=9">
+  <link rel="stylesheet" href="styles.css?v=10">
   <script defer src="data/vocabulary.js"></script>
   <script defer src="data/course.js?v=2"></script>
   <script defer src="grading.js"></script>
@@ -18,7 +18,8 @@
   <script defer src="study-data.js"></script>
   <script defer src="study-audio.js"></script>
   <script defer src="study-plan.js?v=2"></script>
-  <script defer src="study.js?v=5"></script>
+  <script defer src="study-flashcards.js?v=1"></script>
+  <script defer src="study.js?v=6"></script>
   <script defer src="app.js?v=6"></script>
 </head>
 <body>
@@ -74,6 +75,7 @@
           <ul class="plan-tasks" id="study-tasks" aria-label="План на сегодня"></ul>
           <div class="today-actions">
             <button type="button" class="button primary" id="study-start-plan">Начать тренировку</button>
+            <a class="text-button" href="#train?mode=cards">Карточки терминов</a>
             <span id="study-focus" class="report-meta"></span>
           </div>
         </section>
@@ -115,13 +117,71 @@
           <button type="button" class="button secondary study-repeat" id="study-review"><span>Повторить</span><span id="study-due">0</span></button>
         </div>
         <nav id="study-modes" aria-label="Виды заданий"></nav>
-        <div class="study-heading">
+        <nav class="study-vocab-methods" id="study-vocab-methods" aria-label="Режимы изучения терминов" hidden>
+          <a class="button secondary" id="study-vocab-cards" href="#train?mode=cards">Карточки</a>
+          <a class="button secondary" id="study-vocab-test" href="#train?mode=vocab">Проверка</a>
+        </nav>
+        <div class="study-heading" id="study-heading">
           <h3 id="study-title" tabindex="-1" hidden>Повторение</h3>
           <div class="study-options">
             <label id="study-topic-filter" hidden><span>Тема</span><select id="study-topic" aria-label="Тема устного вопроса"></select></label>
             <details class="study-guide" id="study-guide"><summary>Как отвечать</summary><p id="study-intro"></p></details>
           </div>
         </div>
+
+        <section class="study-flashcards" id="study-flashcards" aria-label="Карточки терминов" hidden>
+          <div class="flashcard-toolbar">
+            <div>
+              <h2>Набор терминов</h2>
+              <p class="report-meta" id="flashcard-count" role="status"></p>
+            </div>
+            <label>Направление
+              <select id="flashcard-direction">
+                <option value="ru">Русский → английский</option>
+                <option value="en">Английский → русский</option>
+              </select>
+            </label>
+            <progress id="flashcard-progress" max="8" value="0" aria-label="Продвижение по набору"></progress>
+          </div>
+          <div id="flashcard-round">
+            <button class="flashcard" id="flashcard" type="button">
+              <span class="flashcard-inner">
+                <span class="flashcard-face flashcard-front" id="flashcard-front">
+                  <span class="flashcard-side" id="flashcard-front-label"></span>
+                  <span class="flashcard-word" id="flashcard-front-word" dir="auto"></span>
+                  <span class="flashcard-hint">Нажмите, чтобы увидеть перевод</span>
+                </span>
+                <span class="flashcard-face flashcard-back" id="flashcard-back" aria-hidden="true">
+                  <span class="flashcard-side" id="flashcard-back-label"></span>
+                  <span class="flashcard-word" id="flashcard-back-word" dir="auto"></span>
+                  <span class="flashcard-hint" id="flashcard-aliases" lang="en"></span>
+                </span>
+              </span>
+            </button>
+            <div class="flashcard-actions" id="flashcard-actions" hidden>
+              <button class="button secondary ghost" id="flashcard-again" type="button">Повторить</button>
+              <button class="button primary" id="flashcard-known" type="button">Вспомнил</button>
+            </div>
+            <div class="flashcard-navigation">
+              <button class="text-button" id="flashcard-prev" type="button">← Назад</button>
+              <button class="text-button" id="flashcard-speak" type="button" hidden>Прослушать</button>
+              <button class="text-button" id="flashcard-next" type="button">Пропустить →</button>
+            </div>
+          </div>
+          <div class="flashcard-summary" id="flashcard-summary" hidden>
+            <h3 id="flashcard-summary-title" tabindex="-1">Набор просмотрен</h3>
+            <p id="flashcard-summary-text"></p>
+            <div class="flashcard-actions">
+              <a class="button primary" href="#train?mode=vocab-pack">Проверить набор</a>
+              <button class="button secondary" id="flashcard-repeat" type="button">Повторить сложные</button>
+              <button class="button secondary" id="flashcard-new" type="button">Следующий набор</button>
+            </div>
+            <div class="flashcard-navigation">
+              <button class="text-button" id="flashcard-return" type="button">← К последней карточке</button>
+            </div>
+          </div>
+          <p class="study-note" id="flashcard-status" role="status"></p>
+        </section>
 
         <article class="study-card" id="study-card" aria-labelledby="study-prompt">
           <div class="study-prompt">
