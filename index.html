@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#234787">
   <title>Английский для ИТ · Экзаменационный тренажёр</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
   <script defer src="data/vocabulary.js"></script>
   <script defer src="data/course.js?v=2"></script>
   <script defer src="grading.js"></script>
@@ -20,7 +20,8 @@
   <script defer src="study-plan.js?v=2"></script>
   <script defer src="data/term-examples.js?v=1"></script>
   <script defer src="study-flashcards.js?v=2"></script>
-  <script defer src="study.js?v=6"></script>
+  <script defer src="study-lesson-data.js?v=1"></script>
+  <script defer src="study.js?v=7"></script>
   <script defer src="app.js?v=6"></script>
 </head>
 <body>
@@ -122,10 +123,16 @@
           <a class="button secondary" id="study-vocab-cards" href="#train?mode=cards">Карточки</a>
           <a class="button secondary" id="study-vocab-test" href="#train?mode=vocab">Проверка</a>
         </nav>
+        <nav class="lesson-methods" id="lesson-methods" aria-label="Этапы тренировки" hidden>
+          <button class="button secondary" type="button" data-lesson-stage="learn">Разбор</button>
+          <button class="button secondary" type="button" data-lesson-stage="practice">С опорой</button>
+          <button class="button secondary" type="button" data-lesson-stage="check">Проверка</button>
+        </nav>
         <div class="study-heading" id="study-heading">
           <h3 id="study-title" tabindex="-1" hidden>Повторение</h3>
           <div class="study-options">
             <label id="study-topic-filter" hidden><span>Тема</span><select id="study-topic" aria-label="Тема устного вопроса"></select></label>
+            <label id="lesson-picker" hidden><span id="lesson-picker-label"></span><select id="lesson-item"></select></label>
             <details class="study-guide" id="study-guide"><summary>Как отвечать</summary><p id="study-intro"></p></details>
           </div>
         </div>
@@ -191,6 +198,31 @@
           <p class="study-note" id="flashcard-status" role="status"></p>
         </section>
 
+        <section class="study-lesson" id="study-lesson" aria-labelledby="lesson-title" hidden>
+          <header class="lesson-header">
+            <h2 id="lesson-title"></h2>
+            <p id="lesson-coach"></p>
+          </header>
+          <div class="lesson-prompt">
+            <p id="lesson-context" class="report-meta"></p>
+            <h3 id="lesson-prompt" tabindex="-1"></h3>
+          </div>
+          <div class="lesson-model" id="lesson-model">
+            <h3 id="lesson-model-label">Пример ответа</h3>
+            <p id="lesson-model-text"></p>
+          </div>
+          <div class="lesson-passage-list" id="lesson-passage-list" hidden></div>
+          <ul class="lesson-notes" id="lesson-notes"></ul>
+          <div class="lesson-audio">
+            <button class="text-button" type="button" id="lesson-speak" hidden>Прослушать</button>
+            <span id="lesson-audio-status" class="study-note" role="status"></span>
+          </div>
+          <div class="lesson-actions">
+            <button class="button primary" type="button" id="lesson-practice-start">Попробовать с опорой</button>
+            <button class="button secondary" type="button" id="lesson-next">Другое задание</button>
+          </div>
+        </section>
+
         <article class="study-card" id="study-card" aria-labelledby="study-prompt">
           <div class="study-prompt">
             <div class="study-task-label"><span id="study-instruction"></span><span id="study-topic-label"></span></div>
@@ -200,6 +232,10 @@
               <button type="button" id="study-split" class="text-button" aria-pressed="false">Разбить на предложения</button>
             </div>
           </div>
+          <aside class="lesson-practice" id="lesson-practice" aria-label="Опора для ответа" hidden>
+            <p id="lesson-practice-instruction"></p>
+            <ul id="lesson-practice-cues"></ul>
+          </aside>
           <form id="study-form">
             <label for="study-answer" id="study-answer-label">Введите ответ</label>
             <textarea id="study-answer" aria-describedby="study-form-status" rows="2" maxlength="4000"></textarea>
@@ -222,6 +258,7 @@
           </form>
           <section class="study-feedback" id="study-feedback" aria-labelledby="study-feedback-title" hidden></section>
           <div class="study-next">
+            <button type="button" class="text-button" id="lesson-review" hidden>К разбору</button>
             <button type="button" class="text-button" id="study-retry" hidden>Ответить ещё раз</button>
             <button type="button" class="button secondary" id="study-next">Пропустить</button>
           </div>

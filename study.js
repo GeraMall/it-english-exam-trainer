@@ -3,6 +3,7 @@
 
   const bank = window.EXAM_STUDY_DATA;
   const planner = window.EXAM_STUDY_PLAN;
+  const lessonData = window.EXAM_STUDY_LESSONS_DATA;
   const $ = (id) => document.getElementById(id);
   if (!bank) {
     $("study-intro").textContent = "Банк упражнений не загрузился. Обновите страницу или откройте материалы курса.";
@@ -26,6 +27,14 @@
     passages: { instruction: "Переведите на русский", intro: "Сначала найдите главную мысль. При переводе сохраните терминологию, условия и связи между предложениями.", placeholder: "Перевод" },
   };
   const modeNames = new Map(bank.modes.map(({ id, title }) => [id, title]));
+  const lessonModes = {
+    vocab: { title: "Как запомнить термин", picker: "Термин", model: "Английский термин" },
+    definitions: { title: "Как дать определение", picker: "Термин", model: "Пример определения" },
+    abbreviations: { title: "Как запомнить расшифровку", picker: "Аббревиатура", model: "Полное название" },
+    topics: { title: "Как построить устный ответ", picker: "Вопрос", model: "Пример устного ответа" },
+    passages: { title: "Как перевести фрагмент", picker: "Фрагмент" },
+  };
+  const lessonStages = new Set(["learn", "practice", "check"]);
   const tabNames = { vocab: "Термины", definitions: "Определения", abbreviations: "Аббревиатуры", topics: "Беседа", passages: "Перевод текста" };
   const sectionNames = { terms: "Терминология", topics: "Беседа", passages: "Перевод" };
   const taskNames = { review: "Повторение", terms: "Терминология", topics: "Вопросы по темам", passages: "Перевод текста" };
@@ -62,6 +71,7 @@
   let activePage = "";
   let round = null;
   let audioRequest = null;
+  let pickerKey = "";
   const recent = Array.isArray(saved.recent) ? saved.recent.filter((id) => cards.has(id)).slice(-3) : [];
 
   function read(key, fallback = {}) {
@@ -90,6 +100,17 @@
 
   const audio = window.EXAM_STUDY_AUDIO?.create({ onChange: audioChanged });
 
+  function answerSnapshot() {
+    return {
+      answer: round?.answer,
+      shownHints: round?.shownHints,
+      assisted: round?.assisted,
+      finished: round?.finished,
+      revealed: round?.revealed,
+      split: round?.split,
+    };
+  }
+
   function sessionSnapshot() {
     return {
       selection,
@@ -97,12 +118,9 @@
       topicId,
       reviewing,
       itemId: round?.item.id,
-      answer: round?.answer,
-      shownHints: round?.shownHints,
-      assisted: round?.assisted,
-      finished: round?.finished,
-      revealed: round?.revealed,
-      split: round?.split,
+      ...answerSnapshot(),
+      stage: round?.stage,
+      stageDrafts: round?.stageDrafts,
       packIds: selection === "vocab-pack" ? packIds : undefined,
       packAnswers: selection === "vocab-pack" ? packAnswers : undefined,
       packSeen: selection === "vocab-pack" ? [...visit] : undefined,
@@ -235,8 +253,15 @@
     audioRequest = null;
     audio?.reset();
     if (item) visit.add(item.id);
+    const hasLesson = item && (item.mode !== "vocab" || selection === "today" && !reviewing);
+    const lesson = hasLesson ? lessonData?.build(item) : null;
+    const hasDraft = reviewing || previous.finished || previous.shownHints || previous.answer;
+    const stage = !lesson ? "check" : lessonStages.has(previous.stage) ? previous.stage : hasDraft ? "check" : "learn";
     round = item ? {
       item,
+      lesson,
+      stage,
+      stageDrafts: previous.stageDrafts ?? {},
       cues: bank.hints(item),
       answer: typeof previous.answer === "string" ? previous.answer : "",
       shownHints: Number.isSafeInteger(previous.shownHints) ? Math.max(0, previous.shownHints) : 0,
@@ -249,9 +274,23 @@
     saveSession();
   }
 
+  function focusRound(empty = "study-empty-action") {
+    $(round ? round.stage === "learn" ? "lesson-prompt" : "study-prompt" : empty).focus();
+  }
+
+  function changeStage(stage, retry = false) {
+    if (!round?.lesson || !lessonStages.has(stage) || stage === round.stage) return;
+    const stageDrafts = { ...round.stageDrafts };
+    if (round.stage !== "learn") stageDrafts[round.stage] = answerSnapshot();
+    const draft = stageDrafts[stage];
+    const attempt = retry && draft?.finished ? { assisted: true, split: draft.split } : draft;
+    begin(round.item, { ...attempt, stage, stageDrafts });
+    focusRound();
+  }
+
   function moveToNext(focus = true) {
     begin(nextItem());
-    if (focus) $(round ? "study-prompt" : "study-empty-action").focus();
+    if (focus) focusRound();
   }
 
   function startTask(task) {
@@ -291,7 +330,7 @@
       if (item) mode = item.mode;
     }
     begin(item);
-    if (focus) $(round ? "study-prompt" : "study-empty-title").focus();
+    if (focus) focusRound("study-empty-title");
   }
 
   function selectTraining(requested) {
@@ -349,6 +388,11 @@
   }
 
   function renderHints() {
+    $("study-hint").hidden = !!round.lesson;
+    if (round.lesson) {
+      $("study-hints").hidden = true;
+      return;
+    }
     const hints = round.cues.slice(0, round.shownHints);
     $("study-hints").hidden = !hints.length;
     $("study-hints").innerHTML = hints.map(({ text, lang }) => `<li lang="${lang === "en" ? "en" : "ru"}">${escapeHtml(text)}</li>`).join("");
@@ -356,26 +400,89 @@
     $("study-hint").textContent = hints.length ? "Ещё подсказка" : "Подсказка";
   }
 
+  function renderLessonOptions() {
+    $("lesson-methods").hidden = !round?.lesson;
+    $("lesson-picker").hidden = !round?.lesson || selection === "today" || reviewing;
+    if (!round?.lesson) return;
+    const { item, stage } = round;
+    for (const button of $("lesson-methods").querySelectorAll("[data-lesson-stage]")) {
+      if (button.dataset.lessonStage === stage) button.setAttribute("aria-current", "step");
+      else button.removeAttribute("aria-current");
+    }
+    if ($("lesson-picker").hidden) return;
+    const filter = item.mode === "topics" ? topicId : "";
+    const key = `${item.mode}:${filter}`;
+    if (key !== pickerKey) {
+      pickerKey = key;
+      $("lesson-picker-label").textContent = lessonModes[item.mode].picker;
+      $("lesson-item").innerHTML = bank.catalog[item.mode]
+        .filter((option) => !filter || option.topicId === filter)
+        .map((option) => `<option value="${escapeHtml(option.id)}">${escapeHtml(option.prompt)}</option>`).join("");
+    }
+    $("lesson-item").value = item.id;
+  }
+
+  function renderLesson() {
+    const { item, lesson } = round;
+    const copy = lessonModes[item.mode];
+    $("lesson-title").textContent = copy.title;
+    $("lesson-coach").textContent = lesson.coach;
+    $("lesson-context").textContent = item.mode === "topics" || item.mode === "passages" ? item.topicTitle ?? "" : "";
+    $("lesson-prompt").textContent = item.prompt;
+    $("lesson-prompt").lang = item.promptLanguage;
+    const pairs = lesson.pairs ?? [];
+    $("lesson-model").hidden = !!pairs.length;
+    $("lesson-model-label").textContent = copy.model ?? "Пример перевода";
+    $("lesson-model-text").textContent = lesson.model;
+    $("lesson-model-text").lang = lesson.modelLanguage;
+    $("lesson-passage-list").hidden = !pairs.length;
+    $("lesson-passage-list").innerHTML = pairs.map(({ source, translation }, index) => `
+      <div class="lesson-pair">
+        <p lang="en">${escapeHtml(source)}</p>
+        <details${index ? "" : " open"}>
+          <summary>${pairs.length === 1 ? "Перевод" : `Перевод отрывка ${index + 1}`}</summary>
+          <p lang="ru">${escapeHtml(translation)}</p>
+        </details>
+      </div>`).join("");
+    $("lesson-notes").hidden = !lesson.lines.length;
+    $("lesson-notes").innerHTML = lesson.lines.map(({ label, text, lang }) => `
+      <li>${label ? `<strong>${escapeHtml(label)}</strong>` : ""}<span lang="${lang === "en" ? "en" : "ru"}">${escapeHtml(text)}</span></li>`).join("");
+    renderAudio(audio?.state);
+  }
+
+  function renderLessonPractice() {
+    const practice = round.lesson?.practice;
+    const visible = round.stage === "practice" && !!practice;
+    $("lesson-practice").hidden = !visible;
+    if (!visible) return;
+    $("lesson-practice-instruction").textContent = practice.instruction;
+    $("lesson-practice-cues").hidden = !practice.cues.length;
+    $("lesson-practice-cues").innerHTML = practice.cues.map(({ text, lang }) =>
+      `<li lang="${lang === "en" ? "en" : "ru"}">${escapeHtml(text)}</li>`).join("");
+  }
+
   function renderFeedback(result) {
     const { item, revealed } = round;
     const el = $("study-feedback");
     const sound = audio?.state;
     const stateLabels = { met: "Учтено", partial: "Частично", missing: "Добавьте" };
-    const title = revealed ? "Ответ открыт" : { correct: "Верно", partial: "Есть что дополнить", incorrect: "Стоит повторить" }[result.outcome];
+    const coached = round.stage === "practice";
+    const title = revealed ? coached ? "Сверьте с примером" : "Ответ открыт" :
+      { correct: "Верно", partial: "Есть что дополнить", incorrect: "Стоит повторить" }[result.outcome];
     const solved = shortModes.has(item.mode) ? "Вариант ответа" : "Пример ответа";
     const aliases = (item.aliases ?? []).filter(Boolean).slice(0, 3);
     const checks = result?.checks ?? [];
     const missing = !shortModes.has(item.mode) && checks.find(({ status }) => status === "missing");
-    const practiceNote = revealed || result?.outcome !== "correct" || round.assisted || round.shownHints ?
+    const practiceNote = coached ? "Попробуйте ответить ещё раз без опоры." : revealed || result?.outcome !== "correct" || round.assisted || round.shownHints ?
       "В очереди повторения" : "Повторение запланировано";
     const phonetics = sound?.phonetics;
     el.hidden = false;
     el.dataset.outcome = revealed ? "revealed" : result.outcome;
     el.innerHTML = `
-      <h4 id="study-feedback-title" tabindex="-1">${title}${result ? ` · ${formatNumber.format(result.score)} / ${result.max}` : ""}</h4>
+      <h4 id="study-feedback-title" tabindex="-1">${title}${result && !coached ? ` · ${formatNumber.format(result.score)} / ${result.max}` : ""}</h4>
       ${missing ? `<p><strong>Что добавить</strong> · <span lang="${item.mode === "topics" ? "en" : "ru"}">${escapeHtml(missing.label)}</span></p>` :
         result?.feedback && result.outcome !== "correct" ? `<p>${escapeHtml(result.feedback)}</p>` : ""}
-      <details class="study-feedback-detail" ${revealed || result?.outcome === "incorrect" ? "open" : ""}>
+      <details class="study-feedback-detail" ${coached || revealed || result?.outcome === "incorrect" ? "open" : ""}>
         <summary>${solved}</summary>
         <p class="study-answer-model" lang="${item.answerLanguage}">${escapeHtml(item.solution)}</p>
         ${aliases.length ? `<p>Варианты · <span lang="en">${aliases.map(escapeHtml).join(" / ")}</span></p>` : ""}
@@ -393,21 +500,29 @@
     renderProgress();
     const displayMode = round?.item.mode ?? mode;
     const learning = selection === "cards";
-    const terms = flashcards && (learning || displayMode === "vocab" && !reviewing);
+    const lessonOpen = round?.stage === "learn";
+    const terms = flashcards && (learning || displayMode === "vocab" && !reviewing && !round?.lesson);
     $("study-vocab-methods").hidden = !terms;
     for (const [id, current] of [["study-vocab-cards", learning], ["study-vocab-test", !learning]]) {
       if (current) $(id).setAttribute("aria-current", "page");
       else $(id).removeAttribute("aria-current");
     }
+    renderLessonOptions();
     $("study-heading").hidden = learning;
-    $("study-card").hidden = learning || !round;
+    $("study-lesson").hidden = !lessonOpen;
+    $("study-card").hidden = learning || lessonOpen || !round;
     $("study-empty").hidden = learning || !!round;
     if (learning) return;
     $("study-title").textContent = reviewing ? "Повторение" : modeNames.get(displayMode);
     $("study-title").hidden = !reviewing;
+    $("study-guide").hidden = !!round?.lesson;
     $("study-intro").textContent = reviewing ? "Вспомните ответы на карточки, у которых подошло время повторения." : exercise[displayMode].intro;
     $("study-topic-filter").hidden = reviewing || selection === "today" || mode !== "topics";
     $("study-topic").value = topicId;
+    if (lessonOpen) {
+      renderLesson();
+      return;
+    }
     $("study-form-status").textContent = "";
     if (!round) {
       if (selection === "vocab-pack") {
@@ -442,6 +557,7 @@
     $("study-prompt").lang = item.promptLanguage;
     $("study-topic-label").textContent = item.mode === "topics" || item.mode === "passages" ? item.topicTitle ?? "" : "";
     passage();
+    renderLessonPractice();
 
     const input = $("study-answer");
     input.value = round.answer;
@@ -454,23 +570,28 @@
     else $("study-feedback").hidden = true;
     $("study-retry").hidden = !finished;
     $("study-check").hidden = finished;
-    $("study-reveal").hidden = finished;
+    $("study-reveal").hidden = finished || !!round.lesson && round.stage === "check";
     const repair = finished && (revealed || result?.outcome !== "correct");
-    $("study-next").textContent = finished ? "Дальше" : "Пропустить";
+    const coached = round.stage === "practice";
+    $("study-check").textContent = coached ? "Сверить ответ" : "Проверить";
+    $("study-reveal").textContent = coached ? "Показать образец" : "Показать ответ";
+    $("lesson-review").hidden = !round.lesson || !finished || result?.outcome === "correct";
+    $("study-next").textContent = coached ? "К проверке" : finished ? "Дальше" : "Пропустить";
     $("study-card").dataset.finished = String(finished);
     $("study-retry").className = repair ? "button primary" : "text-button";
-    $("study-next").classList.toggle("primary", finished && !repair);
-    $("study-next").classList.toggle("secondary", !finished || repair);
+    const nextPrimary = finished && (coached || !repair);
+    $("study-next").classList.toggle("primary", nextPrimary);
+    $("study-next").classList.toggle("secondary", !nextPrimary);
     renderHints();
     renderAudio(audio?.state);
   }
 
   function finish(revealed) {
-    if (!round || round.finished) return;
+    if (!round || round.finished || round.stage === "learn") return;
     const answer = $("study-answer").value.trim();
     const status = $("study-form-status");
     if (!answer && !revealed) {
-      status.textContent = "Введите ответ или воспользуйтесь подсказкой.";
+      status.textContent = audio?.state.canRecord ? "Введите ответ или запишите его голосом." : "Введите ответ.";
       $("study-answer").focus();
       return;
     }
@@ -483,33 +604,45 @@
     round.finished = true;
     round.revealed = revealed;
     round.result = result;
-    const previousVisit = recent.indexOf(round.item.id);
-    if (previousVisit !== -1) recent.splice(previousVisit, 1);
-    recent.push(round.item.id);
-    if (recent.length > 3) recent.shift();
-    const before = read(progressKey, progress);
-    const now = Date.now();
-    const previous = before.items?.[round.item.id];
-    progress = bank.record(before, round.item, {
-      outcome: result?.outcome ?? "incorrect",
-      helped: revealed || round.assisted || round.shownHints > 0,
-    }, now);
-    if (result && planner) {
-      ledger = planner.record(read(ledgerKey, ledger), {
-        id: round.item.id,
-        mode: round.item.mode,
-        reviewed: reviewing || Number.isFinite(previous?.dueAt) && previous.dueAt <= now,
-      }, now);
-      write(ledgerKey, ledger);
-    }
-    write(progressKey, progress);
+    if (round.stage === "check") recordCheck(result);
     saveSession();
     render();
     $("study-feedback-title").focus();
   }
 
+  function recordCheck(result) {
+    const { item, revealed, assisted, shownHints } = round;
+    const previousVisit = recent.indexOf(item.id);
+    if (previousVisit !== -1) recent.splice(previousVisit, 1);
+    recent.push(item.id);
+    if (recent.length > 3) recent.shift();
+    const before = read(progressKey, progress);
+    const now = Date.now();
+    const previous = before.items?.[item.id];
+    progress = bank.record(before, item, {
+      outcome: result?.outcome ?? "incorrect",
+      helped: revealed || assisted || shownHints > 0,
+    }, now);
+    if (result && planner) {
+      ledger = planner.record(read(ledgerKey, ledger), {
+        id: item.id,
+        mode: item.mode,
+        reviewed: reviewing || Number.isFinite(previous?.dueAt) && previous.dueAt <= now,
+      }, now);
+      write(ledgerKey, ledger);
+    }
+    write(progressKey, progress);
+  }
+
   function renderAudio(state) {
     if (!round || !state) return;
+    if (round.stage === "learn") {
+      const speak = $("lesson-speak");
+      speak.hidden = !state.canSpeak;
+      speak.textContent = state.speaking ? "Остановить" : round.item.mode === "passages" ? "Прослушать оригинал" : "Прослушать образец";
+      $("lesson-audio-status").textContent = state.error ?? "";
+      return;
+    }
     $("study-audio").hidden = !state.canRecord;
     const recorder = $("study-record");
     const playing = state.phase === "recording";
@@ -581,6 +714,23 @@
     topicId = event.target.value;
     moveToNext();
   });
+  $("lesson-methods").addEventListener("click", (event) => {
+    const stage = event.target.closest("[data-lesson-stage]")?.dataset.lessonStage;
+    if (stage) changeStage(stage);
+  });
+  $("lesson-item").addEventListener("change", (event) => {
+    const item = cards.get(event.target.value);
+    if (!item || item.id === round?.item.id) return;
+    begin(item);
+    focusRound();
+  });
+  $("lesson-practice-start").addEventListener("click", () => changeStage("practice"));
+  $("lesson-review").addEventListener("click", () => changeStage("learn"));
+  $("lesson-speak").addEventListener("click", () => {
+    if (!audio || round?.stage !== "learn") return;
+    if (audio.state.speaking) audio.stopModel();
+    else audio.playModel(round.item.body ?? round.lesson.model);
+  });
   $("study-review").addEventListener("click", () => {
     openTraining(selection === "review" ? "today" : "review");
   });
@@ -620,12 +770,17 @@
     visit.clear();
     moveToNext();
   });
-  $("study-next").addEventListener("click", () => {
+  function nextExercise() {
     if (selection === "today") advanceGuided();
     else moveToNext();
+  }
+  $("lesson-next").addEventListener("click", nextExercise);
+  $("study-next").addEventListener("click", () => {
+    if (round?.stage === "practice") changeStage("check", true);
+    else nextExercise();
   });
   $("study-retry").addEventListener("click", () => {
-    begin(round.item, { assisted: true, split: round.split });
+    begin(round.item, { assisted: true, split: round.split, stage: round.stage, stageDrafts: round.stageDrafts });
     $("study-answer").focus();
   });
   $("study-hint").addEventListener("click", () => {
