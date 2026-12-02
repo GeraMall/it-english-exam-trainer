@@ -4,6 +4,7 @@
   const batchSize = 8;
   const day = 24 * 60 * 60 * 1000;
   const intervals = [1, 3, 7, 14];
+  const examples = window.EXAM_TERM_EXAMPLES ?? {};
 
   function create({ items, read, write, exerciseProgress }) {
     const $ = (id) => document.getElementById(id);
@@ -81,6 +82,21 @@
       }
     }
 
+    function renderExample(item) {
+      const details = $("flashcard-example");
+      const example = examples[item.entries[0]?.sourceNumber];
+      details.open = false;
+      details.hidden = !example;
+      if (!example) return;
+
+      const [sentence, translation] = example;
+      const [before, term, after] = sentence.split(/\[|\]/);
+      const highlight = document.createElement("strong");
+      highlight.textContent = term;
+      $("flashcard-example-en").replaceChildren(before, highlight, after);
+      $("flashcard-example-ru").textContent = translation;
+    }
+
     function render() {
       const item = itemsById.get(deck.ids[deck.index]);
       const { ids, index, marks, complete } = deck;
@@ -113,6 +129,7 @@
       $("flashcard-aliases").textContent = aliases.length ? `Варианты · ${aliases.join(" / ")}` : "";
       $("flashcard-prev").disabled = index === 0;
       $("flashcard-next").textContent = marks[item.id] ? "Дальше →" : "Пропустить →";
+      renderExample(item);
     }
 
     function update({ focus = true, record } = {}) {

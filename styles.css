@@ -386,6 +386,26 @@ h1, h2, h3, h4 { line-height: 1.25; }
   overflow-wrap: anywhere;
 }
 
+.flashcard-example {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #f8fbff;
+}
+.flashcard-example summary {
+  min-height: 44px;
+  padding: 10px 13px;
+  color: var(--blue-dark);
+  font-size: .875rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.flashcard-example:not([open]) .flashcard-example-hide,
+.flashcard-example[open] .flashcard-example-show { display: none; }
+.flashcard-example-body { padding: 0 13px 12px; overflow-wrap: anywhere; }
+.flashcard-example-body p { margin: 0; }
+.flashcard-example-body p + p { margin-top: 5px; color: var(--muted); font-size: .875rem; }
+.flashcard-example-body strong { color: var(--blue-dark); }
+
 .flashcard-actions, .flashcard-navigation {
   display: flex;
   align-items: center;

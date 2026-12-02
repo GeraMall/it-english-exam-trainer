@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#234787">
   <title>Английский для ИТ · Экзаменационный тренажёр</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=10">
+  <link rel="stylesheet" href="styles.css?v=11">
   <script defer src="data/vocabulary.js"></script>
   <script defer src="data/course.js?v=2"></script>
   <script defer src="grading.js"></script>
@@ -18,7 +18,8 @@
   <script defer src="study-data.js"></script>
   <script defer src="study-audio.js"></script>
   <script defer src="study-plan.js?v=2"></script>
-  <script defer src="study-flashcards.js?v=1"></script>
+  <script defer src="data/term-examples.js?v=1"></script>
+  <script defer src="study-flashcards.js?v=2"></script>
   <script defer src="study.js?v=6"></script>
   <script defer src="app.js?v=6"></script>
 </head>
@@ -158,6 +159,13 @@
                 </span>
               </span>
             </button>
+            <details class="flashcard-example" id="flashcard-example" hidden>
+              <summary><span class="flashcard-example-show">Показать пример</span><span class="flashcard-example-hide">Скрыть пример</span></summary>
+              <div class="flashcard-example-body">
+                <p id="flashcard-example-en" lang="en"></p>
+                <p id="flashcard-example-ru" lang="ru"></p>
+              </div>
+            </details>
             <div class="flashcard-actions" id="flashcard-actions" hidden>
               <button class="button secondary ghost" id="flashcard-again" type="button">Повторить</button>
               <button class="button primary" id="flashcard-known" type="button">Вспомнил</button>
