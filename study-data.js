@@ -247,7 +247,14 @@
     return Number.isSafeInteger(value) && value >= 0 ? value : 0;
   }
 
-  function record(state = {}, card, { outcome, helped = false }, now = Date.now()) {
+  function checkedCount(record) {
+    if (!record) return 0;
+    if (Number.isSafeInteger(record.checked)) return count(record.checked);
+    // Older records counted answer reveals as attempts.
+    return Number(count(record.successful) > 0 || count(record.attempts) > 0 && (record.outcome !== "incorrect" || !record.helped));
+  }
+
+  function record(state = {}, card, { outcome, helped = false, submitted = true }, now = Date.now()) {
     const items = entriesOf(state);
     const previous = items[card.id] ?? {};
     const independent = outcome === "correct" && !helped;
@@ -255,6 +262,7 @@
     const distance = independent ? intervals[Math.min(streak, intervals.length) - 1] * day : 0;
     return { ...state, attempts: count(state.attempts) + 1, items: { ...items, [card.id]: {
       attempts: count(previous.attempts) + 1,
+      checked: checkedCount(previous) + Number(submitted),
       successful: count(previous.successful) + Number(independent),
       streak, lastAt: now, dueAt: now + distance, outcome, helped: !!helped,
     } } };
@@ -278,5 +286,5 @@
     return { attempts: count(state.attempts), attempted, due, learned, modes: byMode };
   }
 
-  window.EXAM_STUDY_DATA = { modes, catalog, pick, hints, grade, record, stats };
+  window.EXAM_STUDY_DATA = { modes, catalog, pick, hints, grade, record, stats, checkedCount };
 })();

@@ -7,7 +7,9 @@
   const grading = window.EXAM_GRADING;
   const SpeechRecognizer = window.SpeechRecognition ?? window.webkitSpeechRecognition;
   const storage = "it-english-exam:v1:";
-  const dataVersion = 2;
+  const dataVersion = 3;
+  const catalogVersion = 1;
+  const ticketCount = 36;
   const defaultDate = "2026-12-10";
   const maximum = [10, 12, 8];
   const tracks = [
@@ -45,14 +47,18 @@
     })[char]);
   }
 
-  function randomIndexes(array, count, eligible = () => true) {
-    const candidates = array.map((item, index) => ({ item, index })).filter(({ item, index }) => eligible(item, index));
-    const picked = [];
-    while (picked.length < count && candidates.length) {
-      const choice = Math.floor(Math.random() * candidates.length);
-      picked.push(candidates.splice(choice, 1)[0].index);
+  function indexes(count) {
+    return Array.from({ length: count }, (_, index) => index);
+  }
+
+  function shuffled(list, seed) {
+    const result = list.slice();
+    for (let index = result.length - 1; index > 0; index--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const position = Math.floor(seed / 4294967296 * (index + 1));
+      [result[index], result[position]] = [result[position], result[index]];
     }
-    return picked;
+    return result;
   }
 
   const numberFormat = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
@@ -71,28 +77,62 @@
   let reviewMode = "written";
   let reviewPending = false;
   let reviewComplete = false;
+  let reviewTimed = false;
   let answerMode = "written";
   let voice;
   let currentMaterial = "topics";
+  let vocabularyFilter = "all";
+  let unsavedVocabularyMarks = {};
+  const vocabularyKnowledgeKey = "vocab-known";
+  const materialButtons = [...document.querySelectorAll("#page-materials [data-material]")];
   let currentPage = "";
 
   const uniqueAbbreviations = [];
   const seenAbbreviations = new Set();
+  const drafts = new Map();
+  let ticketCatalog;
+  let ticketScope = 0;
+  let pendingTicket;
 
-  function buildTicket(number, previous) {
-    const used = new Set(previous?.translations ?? []);
-    const availableCount = vocabulary.translations.length - used.size;
-    const translations = randomIndexes(vocabulary.translations, 4, (_, index) => availableCount < 4 || !used.has(index));
-    const definitions = randomIndexes(vocabulary.definitions, 2);
-    const abbreviations = randomIndexes(uniqueAbbreviations, 2);
-    const semester3 = randomIndexes(course.topics, 2, (topic) => topic.semester === 3);
-    const semester4 = randomIndexes(course.topics, 2, (topic) => topic.semester === 4);
-    const topics = [...semester3, ...semester4].map((index) => ({
-      index,
-      question: Math.floor(Math.random() * course.topics[index].questions.length),
+  function createCatalog() {
+    // Keep these original bank ranges and the shuffle seeds stable for numbered tickets in this edition.
+    const questionCounts = {
+      history: 3, "computer-types": 3, cpu: 4, storage: 10, hardware: 3, software: 3, "application-programs": 3, networks: 6,
+      internet: 6, "search-engines": 4, programming: 3, "web-design": 5, malware: 3, "data-security": 4, "future-of-it": 6, "it-professions": 3,
+    };
+    const courseTopics = Object.keys(questionCounts).map((id) => course.topics.findIndex((topic) => topic.id === id));
+    const translations = shuffled(indexes(280), 4426);
+    const definitions = shuffled(indexes(204), 5069);
+    const abbreviations = shuffled(indexes(98), 2897);
+    const passages = [...shuffled(indexes(18), 5623), ...shuffled(indexes(18), 4501)];
+    const semesterQuestions = [courseTopics.slice(0, 8), courseTopics.slice(8)].map((semester, term) => {
+      const order = indexes(ticketCount / 4).flatMap((round) => {
+        const group = shuffled(semester, 1171 + term * 619 + round * 313);
+        if (term === 0 && round === ticketCount / 4 - 1) {
+          const storageTopic = courseTopics[3];
+          // Give the ten storage questions a tenth appearance in a different ticket.
+          group[(group.indexOf(storageTopic) + 2) % group.length] = storageTopic;
+        }
+        return group;
+      });
+      const questions = new Map(semester.map((index) => [index, shuffled(indexes(questionCounts[course.topics[index].id]), 8279 + index * 149)]));
+      const used = new Map();
+      return order.map((index) => {
+        const variants = questions.get(index);
+        const count = used.get(index) ?? 0;
+        used.set(index, count + 1);
+        return { index, question: variants[count % variants.length] };
+      });
+    });
+    return indexes(ticketCount).map((index) => ({
+      catalogVersion,
+      number: index + 1,
+      translations: translations.slice(index * 4, index * 4 + 4),
+      definitions: definitions.slice(index * 2, index * 2 + 2),
+      abbreviations: abbreviations.slice(index * 2, index * 2 + 2),
+      topics: semesterQuestions.flatMap((rows) => rows.slice(index * 2, index * 2 + 2)),
+      passage: passages[index],
     }));
-    const passage = randomIndexes(course.passages, 1, (_, index) => course.passages.length === 1 || index !== previous?.passage)[0];
-    return { number, translations, definitions, abbreviations, topics, passage, answers: {} };
   }
 
   function getTicketItems(data) {
@@ -109,7 +149,8 @@
   }
 
   function validTicket(data) {
-    if (!data || data.dataVersion !== dataVersion || !Number.isSafeInteger(data.number) || data.number < 1 || !data.answers) return false;
+    if (!data || ![2, dataVersion].includes(data.dataVersion) || !Number.isSafeInteger(data.number) || data.number < 1 ||
+        !data.answers || typeof data.answers !== "object" || !Object.values(data.answers).every((answer) => typeof answer === "string")) return false;
     try {
       const items = getTicketItems(data);
       return items.translations.length === 4 && items.definitions.length === 2 && items.abbreviations.length === 2 &&
@@ -121,11 +162,34 @@
   }
 
   let ticket;
+  const ticketOption = (draft = ticket) => draft.catalogVersion === catalogVersion ? String(draft.number) : "legacy";
+  const draftKey = (option) => `ticket-draft:${option}`;
+  const attemptId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const hasWrittenAnswers = (draft = ticket) => Object.values(draft.answers).some((answer) => answer.trim());
+
+  function getDraft(option, restart = false) {
+    const stored = drafts.get(option) ?? read(draftKey(option), null);
+    if (option === "legacy") {
+      if (!restart) return stored;
+      const { number, translations, definitions, abbreviations, topics, passage } = stored;
+      return { dataVersion, number, translations, definitions, abbreviations, topics, passage, attemptId: attemptId(), answers: {} };
+    }
+    const blueprint = ticketCatalog[Number(option) - 1];
+    if (!restart && stored?.dataVersion === dataVersion && stored.catalogVersion === catalogVersion && stored.number === blueprint.number && validTicket(stored)) {
+      return { ...stored, ...blueprint, attemptId: stored.attemptId ?? attemptId() };
+    }
+    return { ...blueprint, dataVersion, attemptId: attemptId(), answers: {} };
+  }
+
   function saveDraft() {
     ticket.dataVersion = dataVersion;
+    const option = ticketOption();
+    drafts.set(option, ticket);
+    write(draftKey(option), ticket);
     write("ticket", ticket);
   }
-  const ticketLabel = () => String(ticket.number).padStart(2, "0");
+  const ticketLabel = (number = ticket.number) => String(number).padStart(2, "0");
+  const sameAttempt = (row) => row.attemptId ? row.attemptId === ticket.attemptId : ticket.importedLegacy === true && !row.catalogVersion && row.number === ticket.number;
 
   function renderDate() {
     const today = moscowDay.format(new Date());
@@ -143,9 +207,10 @@
 
   function renderTicket() {
     const { translations, definitions, abbreviations, topics, passage } = getTicketItems(ticket);
+    const heading = ticketOption() === "legacy" ? "Случайный тренировочный билет" : "Тренировочный билет";
     $("ticket").innerHTML = `
       <header class="paper-top"><strong>Иностранный язык</strong><span>3–4-й семестры</span></header>
-      <div class="paper-heading"><h3>Экзаменационный билет № ${ticketLabel()}</h3><p lang="en">Essential English for IT Students</p></div>
+      <div class="paper-heading"><h3>${heading} № ${ticketLabel()}</h3><p lang="en">Essential English for IT Students</p></div>
       <section class="paper-section">
         <h4>1. Терминология (до ${maximum[0]}&nbsp;баллов)</h4>
         <p><strong>а)</strong> Переведите на английский язык: ${translations.map(({ru}) => escapeHtml(ru)).join("; ")}.</p>
@@ -161,7 +226,19 @@
         <p class="paper-passage-title" lang="en">${escapeHtml(passage.title)}</p>
         <p class="paper-passage" lang="en">${escapeHtml(passage.text)}</p>
       </section>
-      <footer class="paper-footer"><span>На подготовку ${seconds} сек.</span><span>Тренировочный вариант</span></footer>`;
+      <footer class="paper-footer"><span>Самостоятельная подготовка</span><span>Материалы курса</span></footer>`;
+  }
+
+  function renderTicketNavigation() {
+    const selector = $("ticket-select");
+    const legacy = drafts.get("legacy");
+    selector.innerHTML = `${legacy ? `<option value="legacy">Случайный черновик № ${ticketLabel(legacy.number)}</option>` : ""}${
+      ticketCatalog.map(({ number }) => `<option value="${number}">Билет № ${ticketLabel(number)}</option>`).join("")}`;
+    const option = ticketOption();
+    selector.value = option;
+    $("ticket-count").textContent = option === "legacy" ? `Случайный черновик · ${ticketCount} билетов в комплекте` : `Билет ${ticket.number} из ${ticketCount}`;
+    $("previous-ticket").disabled = option === "legacy" || ticket.number === 1;
+    $("next-ticket").disabled = option !== "legacy" && ticket.number === ticketCount;
   }
 
   function answerRow(key, prompt, language, multiline = false, placeholder = "") {
@@ -236,12 +313,14 @@
   }
 
   function updateTimer() {
-    if (timerState === "running" && Date.now() >= deadline) timerState = "expired";
-    const remaining = timerState === "ready" ? seconds : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-    const newTime = "00:" + String(remaining).padStart(2, "0");
+    const elapsed = timerState === "running" && Date.now() >= deadline;
+    if (elapsed) timerState = "expired";
+    const remaining = timerState === "ready" ? 0 : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+    const newTime = timerState === "ready" ? "—" : "00:" + String(remaining).padStart(2, "0");
     if ($("timer-clock").textContent !== newTime) $("timer-clock").textContent = newTime;
-    $("timer-progress").firstElementChild.style.width = `${remaining / seconds * 100}%`;
+    $("timer-progress").firstElementChild.style.width = `${remaining / (ticket.timer?.seconds ?? seconds) * 100}%`;
     document.querySelector(".timer-card").classList.toggle("expired", timerState === "expired");
+    if (elapsed) setTimerButtons();
     if (timerState === "running") {
       $("timer-toggle").textContent = "Остановить отсчёт";
       setTimerMessage("Идёт подготовка.");
@@ -250,28 +329,42 @@
       setTimerMessage("Время вышло. Начинайте отвечать.");
     } else {
       $("timer-toggle").textContent = "Запустить отсчёт";
-      setTimerMessage("Выберите длительность отсчёта.");
+      setTimerMessage("Таймер выключен. Прочитайте билет в своём темпе. Для репетиции запустите отсчёт на обдумывание ответа.");
     }
   }
 
   function startTimer() {
     deadline = Date.now() + seconds * 1000;
-    ticket.deadline = deadline;
-    ticket.usedTimer = true;
-    saveDraft();
+    ticket.timer = {
+      deadline, seconds,
+      eligible: !hasWrittenAnswers() && !voice?.hasWork && !dictation && !recordingUrl && !recordingPending && recorder?.state !== "recording",
+    };
     timerState = "running";
+    saveDraft();
+    setTimerButtons();
+    updateTimer();
+  }
+
+  function resetTimer() {
+    delete ticket.timer;
+    deadline = 0;
+    timerState = "ready";
+    setTimerButtons();
     updateTimer();
   }
 
   function stopTimer() {
-    delete ticket.deadline;
+    resetTimer();
     saveDraft();
-    timerState = "ready";
-    updateTimer();
+  }
+
+  function prepareReview() {
+    if (timerState === "running" && Date.now() < deadline) stopTimer();
   }
 
   function setTimerButtons() {
     document.querySelectorAll("[data-seconds]").forEach((button) => {
+      button.disabled = timerState === "running";
       button.setAttribute("aria-pressed", String(Number(button.dataset.seconds) === seconds));
     });
   }
@@ -393,6 +486,7 @@
     $("review").hidden = false;
     reviewMode = voiceResult ? "voice" : "written";
     reviewComplete = voiceTasks().every(({ key }) => answer(key).length > 0);
+    reviewTimed = ticket.timer?.eligible === true && Date.now() >= ticket.timer.deadline;
     $("review-method").textContent = voiceResult ? "Содержание оценивается по расшифровке. В четырёх вопросах беседы тренажёр приблизительно сравнивает звуки записи с произношением распознанных слов." :
       "Тренажёр сверяет термины со словарём и ищет ключевые мысли в развёрнутых ответах. Оценка ориентировочная и учитывает текст ответа.";
     $("review-record").hidden = !!voiceResult || !recordingUrl;
@@ -535,11 +629,11 @@
     if (recordingPending) return;
     button.disabled = true;
     recordingPending = true;
-    const recordingTicket = ticket.number;
+    const scope = ticketScope;
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (ticket.number !== recordingTicket) {
+      if (ticketScope !== scope) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
@@ -550,11 +644,11 @@
       activeRecorder.addEventListener("dataavailable", ({ data }) => { if (data.size) parts.push(data); });
       activeRecorder.addEventListener("stop", () => {
         stream.getTracks().forEach((track) => track.stop());
+        if (ticketScope !== scope) return;
         recordingStream = null;
         button.disabled = false;
         button.classList.remove("recording-active");
         button.lastChild.textContent = "Записать для прослушивания";
-        if (ticket.number !== recordingTicket) return;
         if (!parts.length) {
           $("record-status").textContent = "Запись пуста. Попробуйте говорить чуть дольше.";
           return;
@@ -576,34 +670,118 @@
       $("record-status").textContent = "Идёт запись.";
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
-      recordingStream = null;
-      $("record-status").textContent = "Не удалось подключить микрофон. Проверьте разрешение и устройство.";
+      if (ticketScope === scope) {
+        recordingStream = null;
+        $("record-status").textContent = "Не удалось подключить микрофон. Проверьте разрешение и устройство.";
+      }
     } finally {
-      button.disabled = false;
-      recordingPending = false;
+      if (ticketScope === scope) {
+        button.disabled = false;
+        recordingPending = false;
+      }
     }
   }
 
-  function createNextTicket() {
+  function openTicket(option, restart) {
+    ticketScope++;
     cancelDictation();
     if (recorder?.state === "recording") recorder.stop();
+    recordingStream?.getTracks().forEach((track) => track.stop());
+    recorder = null;
+    recordingStream = null;
+    recordingPending = false;
+    const record = $("record");
+    record.disabled = false;
+    record.classList.remove("recording-active");
+    record.lastChild.textContent = "Записать для прослушивания";
     clearRecording();
-    const nextNumber = ticket.number + 1;
-    ticket = buildTicket(nextNumber, ticket);
+    resetTimer();
+    saveDraft();
+    ticket = getDraft(option, restart);
+    resetTimer();
     saveDraft();
     closeReview();
+    renderTicketNavigation();
     renderTicket();
     renderAnswers();
     voice?.reset(voiceTasks());
-    startTimer();
+  }
+
+  function requestTicket(option, restart = false) {
+    const selected = ticketOption();
+    $("ticket-select").value = selected;
+    if (option === "legacy" ? !drafts.has("legacy") : !ticketCatalog[Number(option) - 1]) return;
+    if (option === selected && !restart) return;
+
+    const written = hasWrittenAnswers();
+    const saved = history.some((row) => sameAttempt(row) && (row.mode ?? "written") === "written" && row.savedRevision === (ticket.revision ?? 0));
+    if (written && (restart || !saved) || timerState === "running" || voice?.hasWork || dictation || recordingUrl || recordingPending || recorder?.state === "recording") {
+      pendingTicket = { option, restart };
+      const dialog = $("ticket-dialog");
+      dialog.querySelector("h2").textContent = restart ? "Начать этот билет заново?" : "Открыть другой билет?";
+      dialog.querySelector("p").textContent = restart
+        ? "Ответы и записи текущей попытки будут сброшены. Сохраните результат и скачайте нужные записи перед новой попыткой."
+        : "Введённые ответы останутся в черновике. Таймер и записи сбросятся. Нужные записи можно скачать перед переходом.";
+      dialog.querySelector('[value="new"]').textContent = restart ? "Начать заново" : "Открыть билет";
+      dialog.returnValue = "";
+      dialog.showModal();
+      return;
+    }
+    openTicket(option, restart);
+  }
+
+  function selectMaterial(view) {
+    if (!materialButtons.some((button) => button.dataset.material === view)) return;
+    if (currentMaterial !== view) $("material-search").value = "";
+    currentMaterial = view;
+    materialButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.material === view)));
+  }
+
+  function renderMaterialVocabulary(cards, contains) {
+    const manual = { ...read(vocabularyKnowledgeKey, {}), ...unsavedVocabularyMarks };
+    const remembered = read("flashcards", {}).records?.ru;
+    const verified = read("study", {}).items;
+    const known = new Set(cards.filter(({ id }) =>
+      typeof manual[id] === "boolean" ? manual[id] : remembered?.[id]?.mark === "known",
+    ).map(({ id }) => id));
+    const rows = cards.filter(({ id, prompt, solution, topicTitle, aliases, entries }) =>
+      (vocabularyFilter === "all" || known.has(id) === (vocabularyFilter === "known")) &&
+      contains(prompt, solution, topicTitle, ...aliases, ...entries.flatMap(({ ru, en, topic }) => [ru, en, topic])),
+    );
+    const totals = `Знаю ${known.size} из ${cards.length} · Учу ${cards.length - known.size}`;
+    const summary = rows.length === cards.length ? totals : `${totals} · Показано ${rows.length}`;
+    if ($("material-vocab-summary").textContent !== summary) $("material-vocab-summary").textContent = summary;
+    if (!rows.length) return '<p class="empty">Слов с таким запросом и статусом пока нет.</p>';
+
+    return `
+      <div class="table-scroll"><table class="data-table material-vocab-table"><thead><tr>
+        <th scope="col">Русский</th><th scope="col">Английский</th>
+        <th scope="col" class="vocab-correct" aria-label="Верные ответы в тренировке без подсказок" title="Верные ответы в тренировке без подсказок">Верно</th>
+        <th scope="col" class="vocab-mark-col">Знаю</th>
+      </tr></thead><tbody>${rows.map(({ id, prompt, solution, entries }) => {
+        const successful = verified?.[id]?.successful;
+        const correct = Number.isSafeInteger(successful) && successful > 0 ? successful : 0;
+        const english = [...new Set(entries.map(({ en }) => en))].join(" / ") || solution;
+        return `<tr>
+          <td lang="ru">${escapeHtml(prompt)}</td><td lang="en">${escapeHtml(english)}</td>
+          <td class="vocab-correct">${numberFormat.format(correct)}</td>
+          <td class="vocab-mark-col"><label class="vocab-knowledge"><input type="checkbox" data-vocab-known="${escapeHtml(id)}"
+            aria-label="Знаю перевод термина «${escapeHtml(prompt)}»"${known.has(id) ? " checked" : ""}></label></td>
+        </tr>`;
+      }).join("")}</tbody></table></div>`;
   }
 
   function renderMaterials() {
     const query = normalized($("material-search").value);
     const contains = (...values) => !query || values.some((value) => normalized(String(value ?? "")).includes(query));
     const output = $("material-output");
+    const vocabularyCards = window.EXAM_STUDY_DATA?.catalog?.vocab;
+    const showVocabulary = currentMaterial === "translations" && vocabularyCards?.length > 0;
+    $("material-vocab-controls").hidden = !showVocabulary;
     let markup = "";
-    if (currentMaterial === "topics") {
+    if (showVocabulary) {
+      markup = renderMaterialVocabulary(vocabularyCards, contains);
+    } else if (currentMaterial === "topics") {
       for (const semester of [3, 4]) {
         const topics = course.topics.filter((item) => item.semester === semester && contains(item.title, ...item.questions.map((q) => q.prompt)));
         if (!topics.length) continue;
@@ -634,6 +812,18 @@
     output.innerHTML = markup || '<p class="empty">По этому запросу ничего не найдено.</p>';
   }
 
+  function refreshMaterialVocabulary(focusId = document.activeElement?.dataset?.vocabKnown) {
+    const output = $("material-output");
+    const scrollLeft = output.querySelector(".table-scroll")?.scrollLeft ?? 0;
+    renderMaterials();
+    const scroll = output.querySelector(".table-scroll");
+    if (scroll) scroll.scrollLeft = scrollLeft;
+    if (focusId === undefined) return;
+    const marked = Array.from(output.querySelectorAll("[data-vocab-known]")).find((input) => input.dataset.vocabKnown === focusId);
+    if (marked) marked.focus({ preventScroll: true });
+    else $("material-vocab-controls").querySelector('[data-vocab-filter][aria-pressed="true"]').focus();
+  }
+
   function renderHistory() {
     const target = $("history-content");
     if (!history.length) {
@@ -650,7 +840,7 @@
       </div>
       <div class="table-scroll"><table class="data-table"><thead><tr><th scope="col">Билет</th><th scope="col">Дата</th><th scope="col">Термины</th><th scope="col">Беседа</th><th scope="col">Перевод</th><th scope="col">Итого</th></tr></thead>
       <tbody>${history.map((row) => `
-        <tr><td>№ ${row.number}${row.mode === "voice" ? " · устно" : ""}</td><td>${dateFormat.format(new Date(row.at))}</td>
+        <tr><td>№ ${escapeHtml(row.number)}${row.catalogVersion ? "" : " · случайный"}${row.mode === "voice" ? " · устно" : ""}</td><td>${dateFormat.format(new Date(row.at))}</td>
           ${row.parts.map((value, index) => `<td>${numberFormat.format(value)} / ${maximum[index]}</td>`).join("")}
           <td><strong>${numberFormat.format(row.total)} / 30</strong>${row.preliminary ? " · предварительно" : ""}</td>
         </tr>`).join("")}</tbody></table></div>`;
@@ -672,7 +862,10 @@
     for (const name of Object.keys(titles)) $("page-" + name).hidden = name !== page;
     $("page-title").textContent = titles[page];
     $("edit-date").hidden = page !== "practice" && page !== "trainer";
-    if (page === "materials") renderMaterials();
+    if (page === "materials") {
+      selectMaterial(new URLSearchParams(query).get("view"));
+      renderMaterials();
+    }
     if (page === "history") renderHistory();
     window.EXAM_STUDY_UI?.show(page, new URLSearchParams(query).get("mode"));
     if (currentPage && page !== currentPage) {
@@ -694,15 +887,31 @@
     uniqueAbbreviations.push(item);
   });
 
-  ticket = read("ticket", null);
-  if (!validTicket(ticket)) ticket = buildTicket(Math.max(0, ...history.map((row) => row.number)) + 1);
-  delete ticket.marks;
-  if (Number.isFinite(ticket.deadline)) {
-    deadline = ticket.deadline;
-    timerState = "running";
+  ticketCatalog = createCatalog();
+  const legacy = read(draftKey("legacy"), null);
+  if (validTicket(legacy)) drafts.set("legacy", legacy);
+  const active = read("ticket", null);
+  if (validTicket(active)) {
+    if (active.dataVersion === 2 && hasWrittenAnswers(active)) {
+      const { deadline: oldDeadline, usedTimer, marks, ...previous } = active;
+      ticket = { ...previous, attemptId: attemptId(), importedLegacy: true };
+    } else if (active.dataVersion === dataVersion) {
+      const option = ticketOption(active);
+      if (option === "legacy" || ticketCatalog[Number(option) - 1]) {
+        drafts.set(option, active);
+        ticket = getDraft(option);
+      }
+    }
+  }
+  ticket ??= getDraft("1");
+  if ([30, 40, 50].includes(ticket.timer?.seconds) && Number.isFinite(ticket.timer.deadline)) {
+    seconds = ticket.timer.seconds;
+    deadline = ticket.timer.deadline;
+    timerState = deadline > Date.now() ? "running" : "expired";
   }
   saveDraft();
   renderDate();
+  renderTicketNavigation();
   renderTicket();
   renderAnswers();
   if (window.EXAM_VOICE) {
@@ -739,16 +948,15 @@
     recordingStream?.getTracks().forEach((track) => track.stop());
   });
 
-  $("new-ticket").addEventListener("click", () => {
-    const hasWork = Object.values(ticket.answers).some((answer) => answer.trim());
-    const hasUnsavedAnswers = hasWork && !history.some((row) => row.number === ticket.number && row.savedRevision === (ticket.revision ?? 0));
-    if (hasUnsavedAnswers || voice?.hasWork || dictation || recordingUrl || recordingPending || recorder?.state === "recording") {
-      $("ticket-dialog").returnValue = "";
-      $("ticket-dialog").showModal();
-    } else createNextTicket();
-  });
+  $("ticket-select").addEventListener("change", (event) => requestTicket(event.target.value));
+  $("previous-ticket").addEventListener("click", () => requestTicket(String(ticket.number - 1)));
+  $("next-ticket").addEventListener("click", () => requestTicket(ticketOption() === "legacy" ? "1" : String(ticket.number + 1)));
+  $("new-ticket").addEventListener("click", () => requestTicket(ticketOption(), true));
   $("ticket-dialog").addEventListener("close", () => {
-    if ($("ticket-dialog").returnValue === "new") createNextTicket();
+    if ($("ticket-dialog").open) return;
+    const request = pendingTicket;
+    pendingTicket = null;
+    if ($("ticket-dialog").returnValue === "new" && request) openTicket(request.option, request.restart);
   });
   $("print-ticket").addEventListener("click", () => window.print());
 
@@ -757,9 +965,6 @@
       seconds = Number(button.dataset.seconds);
       write("seconds", seconds);
       setTimerButtons();
-      renderTicket();
-      if (timerState === "running") startTimer();
-      else stopTimer();
     });
   });
   $("timer-toggle").addEventListener("click", () => {
@@ -800,7 +1005,7 @@
   $("answer-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (dictation || !grading) return;
-    if (timerState === "running") stopTimer();
+    prepareReview();
     if (recorder?.state === "recording") recorder.stop();
     renderReview();
   });
@@ -808,13 +1013,16 @@
   document.querySelectorAll("[data-answer-mode]").forEach((button) => {
     button.addEventListener("click", () => switchAnswerMode(button.dataset.answerMode));
   });
+  $("voice-check").addEventListener("click", prepareReview, { capture: true });
 
   $("save-attempt").addEventListener("click", () => {
     if (!reviewParts || $("save-attempt").disabled) return;
-    const existingIndex = history.findIndex((row) => row.number === ticket.number && (row.mode ?? "written") === reviewMode);
+    const existingIndex = history.findIndex((row) => sameAttempt(row) && (row.mode ?? "written") === reviewMode);
     if (existingIndex !== -1) history.splice(existingIndex, 1);
     history.unshift({
       number: ticket.number,
+      catalogVersion: ticket.catalogVersion,
+      attemptId: ticket.attemptId,
       at: new Date().toISOString(),
       total: reviewParts.reduce((sum, score) => sum + score, 0),
       parts: reviewParts,
@@ -823,7 +1031,8 @@
       mode: reviewMode,
       preliminary: reviewPending,
       full: reviewComplete,
-      timed: ticket.usedTimer === true || Number.isFinite(ticket.deadline),
+      timed: reviewTimed,
+      timingVersion: 1,
     });
     const persisted = write("history", history);
     $("save-status").textContent = persisted ? "Результат сохранён в истории попыток." : "Результат доступен в истории до закрытия страницы.";
@@ -834,13 +1043,41 @@
   });
 
   $("record").addEventListener("click", toggleRecording);
-  document.querySelectorAll("[data-material]").forEach((button) => {
+  materialButtons.forEach((button) => {
     button.addEventListener("click", () => {
-      currentMaterial = button.dataset.material;
-      document.querySelectorAll("[data-material]").forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+      const view = button.dataset.material;
+      selectMaterial(view);
       $("material-search").value = "";
+      window.history.replaceState(null, "", `#materials?view=${view}`);
       renderMaterials();
     });
   });
   $("material-search").addEventListener("input", renderMaterials);
+  $("material-vocab-controls").querySelectorAll("[data-vocab-filter]").forEach((button, _, buttons) => {
+    button.addEventListener("click", () => {
+      vocabularyFilter = button.dataset.vocabFilter;
+      buttons.forEach((item) => item.setAttribute("aria-pressed", String(item === button)));
+      renderMaterials();
+    });
+  });
+  $("material-output").addEventListener("change", (event) => {
+    const input = event.target;
+    const id = input.dataset.vocabKnown;
+    if (!id) return;
+    unsavedVocabularyMarks = { ...unsavedVocabularyMarks, [id]: input.checked };
+    const persisted = write(vocabularyKnowledgeKey, { ...read(vocabularyKnowledgeKey, {}), ...unsavedVocabularyMarks });
+    if (persisted) unsavedVocabularyMarks = {};
+    $("material-vocab-storage").textContent = persisted ? "" : "Отметки доступны до закрытия страницы.";
+
+    const row = input.closest("tr");
+    const adjacent = row.nextElementSibling ?? row.previousElementSibling;
+    const focusId = vocabularyFilter === "all" ? id : adjacent?.querySelector("[data-vocab-known]")?.dataset.vocabKnown ?? null;
+    refreshMaterialVocabulary(focusId);
+  });
+  window.addEventListener("storage", (event) => {
+    const keys = [vocabularyKnowledgeKey, "flashcards", "study"].map((key) => storage + key);
+    if (currentPage === "materials" && currentMaterial === "translations" && (event.key === null || keys.includes(event.key))) {
+      refreshMaterialVocabulary();
+    }
+  });
 })();

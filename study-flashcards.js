@@ -6,7 +6,7 @@
   const intervals = [1, 3, 7, 14];
   const examples = window.EXAM_TERM_EXAMPLES ?? {};
 
-  function create({ items, read, write, exerciseProgress }) {
+  function create({ items, read, write, exerciseProgress, knownWords }) {
     const $ = (id) => document.getElementById(id);
     const itemsById = new Map(items.map((item) => [item.id, item]));
     const panel = $("study-flashcards");
@@ -30,6 +30,11 @@
     function newDeck(previousIds = []) {
       const excluded = new Set(previousIds);
       const records = read().records?.[direction] ?? {};
+      const knowledge = knownWords();
+      const unseen = items.filter((item) => !excluded.has(item.id) && !records[item.id] && knowledge[item.id] !== true);
+      if (unseen.length) {
+        return { ids: unseen.slice(0, batchSize).map(({ id }) => id), marks: {}, index: 0, complete: false };
+      }
       const errors = exerciseProgress();
       const now = Date.now();
       function priority(item) {
@@ -37,7 +42,7 @@
         if (record?.mark === "again") return 0;
         if (record?.mark === "known") return record.dueAt <= now ? 1 : 5;
         if (direction === "ru" && errors[item.id]?.outcome && errors[item.id].outcome !== "correct") return 2;
-        return record?.mark === "seen" ? 4 : 3;
+        return knowledge[item.id] === true || record?.mark === "seen" ? 4 : 3;
       }
       const fresh = items.filter((item) => !excluded.has(item.id));
       const pool = fresh.length >= batchSize ? fresh : items.slice();

@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#234787">
   <title>Английский для ИТ · Экзаменационный тренажёр</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
   <script defer src="data/vocabulary.js"></script>
   <script defer src="data/course.js?v=2"></script>
   <script defer src="grading.js"></script>
@@ -15,14 +15,14 @@
   <script defer src="pronunciation.js"></script>
   <script defer src="phonemes.js"></script>
   <script defer src="voice.js"></script>
-  <script defer src="study-data.js"></script>
+  <script defer src="study-data.js?v=2"></script>
   <script defer src="study-audio.js"></script>
   <script defer src="study-plan.js?v=2"></script>
   <script defer src="data/term-examples.js?v=1"></script>
-  <script defer src="study-flashcards.js?v=2"></script>
+  <script defer src="study-flashcards.js?v=3"></script>
   <script defer src="study-lesson-data.js?v=1"></script>
-  <script defer src="study.js?v=7"></script>
-  <script defer src="app.js?v=6"></script>
+  <script defer src="study.js?v=8"></script>
+  <script defer src="app.js?v=7"></script>
 </head>
 <body>
   <header class="site-bar">
@@ -71,13 +71,31 @@
     </div>
 
     <section id="page-practice" class="page study-page route-page">
+      <section class="prep-assignments" aria-labelledby="prep-assignments-title">
+        <header class="prep-header"><h2 id="prep-assignments-title">Задания билета</h2><span class="report-meta">Проверено / всего</span></header>
+        <div class="prep-grid">
+          <section class="prep-group" aria-labelledby="prep-terms">
+            <h3 id="prep-terms"><span>1</span> Терминология</h3>
+            <a class="prep-task" href="#train?mode=vocab-task"><span>1а · Перевод терминов</span><strong data-prep-count="vocab"></strong></a>
+            <a class="prep-task" href="#train?mode=definitions"><span>1б · Определения</span><strong data-prep-count="definitions"></strong></a>
+            <a class="prep-task" href="#train?mode=abbreviations"><span>1в · Аббревиатуры</span><strong data-prep-count="abbreviations"></strong></a>
+          </section>
+          <section class="prep-group" aria-labelledby="prep-topics">
+            <h3 id="prep-topics"><span>2</span> Беседа</h3>
+            <a class="prep-task" href="#train?mode=topics"><span>Вопросы по темам</span><strong data-prep-count="topics"></strong></a>
+          </section>
+          <section class="prep-group" aria-labelledby="prep-passages">
+            <h3 id="prep-passages"><span>3</span> Перевод текста</h3>
+            <a class="prep-task" href="#train?mode=passages"><span>Фрагменты</span><strong data-prep-count="passages"></strong></a>
+          </section>
+        </div>
+      </section>
       <div class="study-dashboard" id="study-dashboard">
         <section class="daily-card" aria-labelledby="study-today-title">
           <header class="report-header"><h2 id="study-today-title">План на сегодня</h2><span id="study-today" class="report-meta" aria-live="polite"></span></header>
           <ul class="plan-tasks" id="study-tasks" aria-label="План на сегодня"></ul>
           <div class="today-actions">
             <button type="button" class="button primary" id="study-start-plan">Начать тренировку</button>
-            <a class="text-button" href="#train?mode=cards">Карточки терминов</a>
             <span id="study-focus" class="report-meta"></span>
           </div>
         </section>
@@ -111,7 +129,7 @@
     <section id="page-train" class="page training-page route-page" aria-label="Тренировка" hidden>
       <div class="study-workspace" id="study-workspace">
         <div class="practice-toolbar">
-          <a class="text-button study-back" href="#practice">К плану</a>
+          <a class="text-button study-back" id="study-back" href="#practice">К заданиям</a>
           <div class="training-meter" id="study-training-meter" hidden>
             <progress id="study-session-progress" max="1" value="0" aria-label="Ход тренировки на сегодня"></progress>
             <span id="study-session-count"></span>
@@ -119,6 +137,11 @@
           <button type="button" class="button secondary study-repeat" id="study-review"><span>Повторить</span><span id="study-due">0</span></button>
         </div>
         <nav id="study-modes" aria-label="Виды заданий"></nav>
+        <div class="series-progress" id="series-progress" hidden>
+          <strong id="series-position"></strong>
+          <progress id="series-bar" max="1" value="0" aria-label="Проверено в этом задании"></progress>
+          <span id="series-checked" aria-live="polite"></span>
+        </div>
         <nav class="study-vocab-methods" id="study-vocab-methods" aria-label="Режимы изучения терминов" hidden>
           <a class="button secondary" id="study-vocab-cards" href="#train?mode=cards">Карточки</a>
           <a class="button secondary" id="study-vocab-test" href="#train?mode=vocab">Проверка</a>
@@ -279,10 +302,18 @@
       <div class="main-grid">
         <div class="ticket-column">
           <div class="section-bar">
-            <h2>Билет</h2>
+            <div class="ticket-heading">
+              <h2>Тренировочные билеты</h2>
+              <p id="ticket-count" class="report-meta" aria-live="polite"></p>
+            </div>
             <div class="actions">
+              <div class="actions ticket-navigation" role="group" aria-label="Выбор тренировочного билета">
+                <button type="button" class="button secondary" id="previous-ticket" aria-label="Предыдущий билет">Назад</button>
+                <select id="ticket-select" class="ticket-selector" aria-label="Номер тренировочного билета"></select>
+                <button type="button" class="button secondary" id="next-ticket" aria-label="Следующий билет">Дальше</button>
+              </div>
               <button type="button" class="button secondary" id="print-ticket"><span class="print-icon" aria-hidden="true"></span>Печать / PDF</button>
-              <button type="button" class="button primary" id="new-ticket"><span class="plus-icon" aria-hidden="true"></span>Новый билет</button>
+              <button type="button" class="button secondary" id="new-ticket">Начать заново</button>
             </div>
           </div>
           <div class="paper-desk"><article id="ticket" class="paper" aria-label="Тренировочный экзаменационный билет"></article></div>
@@ -367,10 +398,10 @@
 
         <aside class="sidebar" aria-label="Подготовка и баллы">
           <section class="side-card timer-card">
-            <header><span class="timer-icon" aria-hidden="true"></span><h2>Время на подготовку</h2></header>
-            <div id="timer-clock" class="timer-clock" role="timer" aria-label="Оставшееся время">00:40</div>
+            <header><span class="timer-icon" aria-hidden="true"></span><h2>Таймер подготовки</h2></header>
+            <div id="timer-clock" class="timer-clock" role="timer" aria-label="Оставшееся время">—</div>
             <div id="timer-progress" class="timer-track"><span></span></div>
-            <p id="timer-status" role="status">Выберите длительность отсчёта.</p>
+            <p id="timer-status" role="status">Таймер выключен. Прочитайте билет в своём темпе. Для репетиции запустите отсчёт на обдумывание ответа.</p>
             <div class="timer-options" aria-label="Длительность подготовки">
               <button type="button" data-seconds="30">30 сек</button>
               <button type="button" data-seconds="40" aria-pressed="true">40 сек</button>
@@ -405,10 +436,20 @@
         <button type="button" data-material="definitions">Определения</button>
         <button type="button" data-material="abbreviations">Аббревиатуры</button>
         <button type="button" data-material="audio">Аудио</button>
+        <a class="button secondary material-cards-link" href="#train?mode=cards">Карточки слов</a>
       </div>
       <div id="material-search-row">
         <label class="search-label" for="material-search">Поиск по материалам</label>
         <input type="search" id="material-search" placeholder="Введите слово или название темы">
+      </div>
+      <div class="material-vocab-controls" id="material-vocab-controls" hidden>
+        <p class="material-vocab-summary" id="material-vocab-summary" role="status"></p>
+        <div class="material-vocab-filters" role="group" aria-label="Статус знания слова">
+          <button type="button" class="button secondary" data-vocab-filter="all" aria-pressed="true">Все</button>
+          <button type="button" class="button secondary" data-vocab-filter="known" aria-pressed="false">Знаю</button>
+          <button type="button" class="button secondary" data-vocab-filter="learning" aria-pressed="false">Учу</button>
+        </div>
+        <p class="study-note" id="material-vocab-storage" role="status"></p>
       </div>
       <div id="material-output"></div>
       <details class="rubric source-note"><summary>Об учебных материалах</summary><p>Словарь составлен по трём предоставленным PDF. В разделе «Аудио» собраны записи из архива второй части. Вопросы, примеры ответов и фрагменты для перевода подготовлены для тренировки.</p><p><a href="https://catalog.inforeg.ru/Inet/GetEzineByID/342740" target="_blank" rel="noopener">Essential English for IT Students · Part 1</a><br><a href="https://catalog.inforeg.ru/Inet/GetEzineByID/344592" target="_blank" rel="noopener">Essential English for IT Students · Part 2</a></p></details>

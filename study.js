@@ -17,6 +17,7 @@
   const ledgerKey = "it-english-exam:v1:study-day";
   const historyKey = "it-english-exam:v1:history";
   const flashcardsKey = "it-english-exam:v1:flashcards";
+  const skippedKey = "it-english-exam:v1:study-skipped";
   const shortModes = new Set(["vocab", "abbreviations"]);
   const cards = new Map(bank.modes.flatMap(({ id }) => bank.catalog[id].map((item) => [item.id, item])));
   const exercise = {
@@ -35,15 +36,24 @@
     passages: { title: "Как перевести фрагмент", picker: "Фрагмент" },
   };
   const lessonStages = new Set(["learn", "practice", "check"]);
-  const tabNames = { vocab: "Термины", definitions: "Определения", abbreviations: "Аббревиатуры", topics: "Беседа", passages: "Перевод текста" };
+  const numberedModes = new Map([
+    ["vocab", { number: "1а", label: "Перевод терминов", route: "vocab-task" }],
+    ["definitions", { number: "1б", label: "Определения", route: "definitions" }],
+    ["abbreviations", { number: "1в", label: "Аббревиатуры", route: "abbreviations" }],
+    ["topics", { number: "2", label: "Беседа", route: "topics" }],
+    ["passages", { number: "3", label: "Перевод текста", route: "passages" }],
+  ]);
+  const variantNumbers = new Map(bank.modes.flatMap(({ id }) =>
+    bank.catalog[id].map((item, index) => [item.id, index + 1])));
   const sectionNames = { terms: "Терминология", topics: "Беседа", passages: "Перевод" };
   const taskNames = { review: "Повторение", terms: "Терминология", topics: "Вопросы по темам", passages: "Перевод текста" };
   const formatNumber = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
   const plural = new Intl.PluralRules("ru-RU");
-  const selectionNames = new Set(["today", "review", ...modeNames.keys()]);
+  const selectionNames = new Set(["today", "review", "vocab-task", ...modeNames.keys()]);
   const visit = new Set();
   const drafts = new Map();
   let progress = read(progressKey);
+  let skipped = read(skippedKey);
   let flashcardsDraft = {};
   const flashcards = bank.catalog.vocab.length ? window.EXAM_FLASHCARDS?.create({
     items: bank.catalog.vocab,
@@ -53,6 +63,7 @@
       write(flashcardsKey, value);
     },
     exerciseProgress: () => progress.items ?? {},
+    knownWords: () => read("it-english-exam:v1:vocab-known"),
   }) : null;
   if (flashcards) {
     selectionNames.add("cards");
@@ -147,7 +158,7 @@
   }
 
   function renderReadiness(history) {
-    const attempts = history.filter((row) => row?.mode === "voice" && row.full && row.timed && !row.preliminary &&
+    const attempts = history.filter((row) => row?.mode === "voice" && row.full && !row.preliminary &&
       Number.isFinite(row.total) && row.total >= 0 && row.total <= 30 && Date.parse(row.at) <= Date.now())
       .sort((first, second) => Date.parse(second.at) - Date.parse(first.at));
     let streak = 0;
@@ -157,7 +168,7 @@
     }
     $("study-readiness").textContent = streak >= 2 ?
       "Два полных устных билета подряд на цель. Проверьте себя на новом билете." :
-      `Устные билеты на цель подряд · ${streak} / 2. В зачёт идут все три части с таймером.`;
+      `Устные билеты на цель подряд · ${streak} / 2. Учитываются полные ответы на все три части.`;
   }
 
   function renderPlan() {
@@ -215,6 +226,10 @@
 
   function renderProgress() {
     const totals = bank.stats(progress);
+    for (const count of document.querySelectorAll("[data-prep-count]")) {
+      const items = bank.catalog[count.dataset.prepCount];
+      count.textContent = `${items.filter(wasChecked).length} / ${items.length}`;
+    }
     document.querySelectorAll("#study-modes [data-mode]").forEach((button) => {
       button.setAttribute("aria-pressed", String(!reviewing && button.dataset.mode === (selection === "cards" ? "vocab" : mode)));
     });
@@ -222,7 +237,39 @@
     $("study-review").disabled = !totals.due && selection !== "review";
     $("study-review").setAttribute("aria-pressed", String(selection === "review"));
     $("study-review").firstElementChild.textContent = selection === "review" ? "К тренировке" : "Повторить";
+    renderSeriesProgress();
     renderPlan();
+  }
+
+  function isNumbered() {
+    return numberedModes.get(mode)?.route === selection;
+  }
+
+  function numberedItems() {
+    return bank.catalog[mode].filter((item) => mode !== "topics" || !topicId || item.topicId === topicId);
+  }
+
+  function wasChecked(item) {
+    return bank.checkedCount(progress.items?.[item.id]) > 0;
+  }
+
+  function renderSeriesProgress() {
+    $("series-progress").hidden = !isNumbered();
+    if (!isNumbered()) return;
+    const items = numberedItems();
+    const checked = items.filter(wasChecked).length;
+    const position = variantNumbers.get(round?.item.id);
+    const { number } = numberedModes.get(mode);
+    $("series-position").textContent = position ? `${number} · Вариант № ${position}` : `Задание ${number}`;
+    $("series-bar").max = items.length || 1;
+    $("series-bar").value = checked;
+    $("series-checked").textContent = `Проверено ${checked} из ${items.length}`;
+  }
+
+  function skipNumbered(item) {
+    if (!item || wasChecked(item)) return;
+    skipped = { ...read(skippedKey, skipped), [item.id]: true };
+    write(skippedKey, skipped);
   }
 
   function reviewedItem(exclude = [...visit]) {
@@ -240,6 +287,13 @@
   function nextItem() {
     if (selection === "vocab-pack") return cards.get(packIds.find((id) => !visit.has(id)));
     if (reviewing) return reviewedItem();
+    if (isNumbered()) {
+      const items = numberedItems();
+      const index = items.findIndex((item) => item.id === round?.item.id);
+      const ordered = [...items.slice(index + 1), ...items.slice(0, index + 1)];
+      const postponed = read(skippedKey, skipped);
+      return ordered.find((item) => !wasChecked(item) && !postponed[item.id]);
+    }
     const filter = mode === "topics" ? topicId : "";
     const item = bank.pick(mode, progress, { topicId: filter, exclude: [...visit] });
     if (item) return item;
@@ -253,7 +307,7 @@
     audioRequest = null;
     audio?.reset();
     if (item) visit.add(item.id);
-    const hasLesson = item && (item.mode !== "vocab" || selection === "today" && !reviewing);
+    const hasLesson = item && (item.mode !== "vocab" || selection === "vocab-task" || selection === "today" && !reviewing);
     const lesson = hasLesson ? lessonData?.build(item) : null;
     const hasDraft = reviewing || previous.finished || previous.shownHints || previous.answer;
     const stage = !lesson ? "check" : lessonStages.has(previous.stage) ? previous.stage : hasDraft ? "check" : "learn";
@@ -294,7 +348,7 @@
   }
 
   function startTask(task) {
-    openTraining(task.id === "review" ? "review" : task.mode);
+    openTraining(task.id === "review" ? "review" : numberedModes.get(task.mode).route);
   }
 
   function openTraining(nextSelection) {
@@ -373,7 +427,7 @@
       advanceGuided(false);
       return;
     }
-    if (!reviewing) mode = selection;
+    if (!reviewing) mode = selection === "vocab-task" ? "vocab" : selection;
     moveToNext(false);
   }
 
@@ -402,24 +456,22 @@
 
   function renderLessonOptions() {
     $("lesson-methods").hidden = !round?.lesson;
-    $("lesson-picker").hidden = !round?.lesson || selection === "today" || reviewing;
-    if (!round?.lesson) return;
-    const { item, stage } = round;
+    $("lesson-picker").hidden = !isNumbered();
+    const stage = round?.stage;
     for (const button of $("lesson-methods").querySelectorAll("[data-lesson-stage]")) {
       if (button.dataset.lessonStage === stage) button.setAttribute("aria-current", "step");
       else button.removeAttribute("aria-current");
     }
     if ($("lesson-picker").hidden) return;
-    const filter = item.mode === "topics" ? topicId : "";
-    const key = `${item.mode}:${filter}`;
+    const filter = mode === "topics" ? topicId : "";
+    const key = `${mode}:${filter}`;
     if (key !== pickerKey) {
       pickerKey = key;
-      $("lesson-picker-label").textContent = lessonModes[item.mode].picker;
-      $("lesson-item").innerHTML = bank.catalog[item.mode]
-        .filter((option) => !filter || option.topicId === filter)
-        .map((option) => `<option value="${escapeHtml(option.id)}">${escapeHtml(option.prompt)}</option>`).join("");
+      $("lesson-picker-label").textContent = "Вариант";
+      $("lesson-item").innerHTML = '<option value="" disabled>Выбрать вариант</option>' +
+        numberedItems().map((option) => `<option value="${escapeHtml(option.id)}">№ ${variantNumbers.get(option.id)} · ${escapeHtml(option.prompt)}</option>`).join("");
     }
-    $("lesson-item").value = item.id;
+    $("lesson-item").value = round?.item.id ?? "";
   }
 
   function renderLesson() {
@@ -500,8 +552,13 @@
     renderProgress();
     const displayMode = round?.item.mode ?? mode;
     const learning = selection === "cards";
+    const fromMaterials = ["cards", "vocab", "vocab-pack"].includes(selection);
+    $("study-back").href = fromMaterials ? "#materials?view=translations" : "#practice";
+    $("study-back").textContent = fromMaterials ? "К словарю" : "К заданиям";
+    $("study-modes").hidden = fromMaterials;
+    $("study-review").hidden = fromMaterials;
     const lessonOpen = round?.stage === "learn";
-    const terms = flashcards && (learning || displayMode === "vocab" && !reviewing && !round?.lesson);
+    const terms = flashcards && fromMaterials;
     $("study-vocab-methods").hidden = !terms;
     for (const [id, current] of [["study-vocab-cards", learning], ["study-vocab-test", !learning]]) {
       if (current) $(id).setAttribute("aria-current", "page");
@@ -515,7 +572,7 @@
     if (learning) return;
     $("study-title").textContent = reviewing ? "Повторение" : modeNames.get(displayMode);
     $("study-title").hidden = !reviewing;
-    $("study-guide").hidden = !!round?.lesson;
+    $("study-guide").hidden = !!round?.lesson || isNumbered();
     $("study-intro").textContent = reviewing ? "Вспомните ответы на карточки, у которых подошло время повторения." : exercise[displayMode].intro;
     $("study-topic-filter").hidden = reviewing || selection === "today" || mode !== "topics";
     $("study-topic").value = topicId;
@@ -525,6 +582,16 @@
     }
     $("study-form-status").textContent = "";
     if (!round) {
+      if (isNumbered()) {
+        const remaining = numberedItems().filter((item) => !wasChecked(item)).length;
+        $("study-empty-title").textContent = remaining ? "Новые варианты закончились" : "Все варианты проверены";
+        $("study-empty-message").textContent = remaining ?
+          `Пропущено вариантов: ${remaining}. Можно вернуться к ним или выбрать номер из списка.` :
+          "Выберите вариант из списка, чтобы решить его ещё раз.";
+        $("study-empty-action").textContent = remaining ? "К пропущенным" : "К заданиям";
+        $("study-empty-exam").hidden = true;
+        return;
+      }
       if (selection === "vocab-pack") {
         const correct = Object.values(packAnswers).filter(Boolean).length;
         const checked = Object.keys(packAnswers).length;
@@ -622,6 +689,7 @@
     progress = bank.record(before, item, {
       outcome: result?.outcome ?? "incorrect",
       helped: revealed || assisted || shownHints > 0,
+      submitted: !!result,
     }, now);
     if (result && planner) {
       ledger = planner.record(read(ledgerKey, ledger), {
@@ -692,9 +760,9 @@
     renderAudio(state);
   }
 
-  $("study-modes").innerHTML = bank.modes.map(({ id }) => `
+  $("study-modes").innerHTML = [...numberedModes].map(([id, { number, label }]) => `
     <button type="button" class="study-mode" data-mode="${id}" aria-pressed="false">
-      ${escapeHtml(tabNames[id])}
+      <span class="study-mode-number">${number}</span><span>${escapeHtml(label)}</span>
     </button>`).join("");
   $("study-goal").innerHTML = Array.from({ length: 21 }, (_, index) => {
     const value = index + 10;
@@ -707,7 +775,7 @@
   $("study-modes").addEventListener("click", (event) => {
     const button = event.target.closest("[data-mode]");
     if (!button) return;
-    const nextSelection = button.dataset.mode === "vocab" && flashcards ? "cards" : button.dataset.mode;
+    const nextSelection = numberedModes.get(button.dataset.mode).route;
     if (selection !== nextSelection) openTraining(nextSelection);
   });
   $("study-topic").addEventListener("change", (event) => {
@@ -721,6 +789,7 @@
   $("lesson-item").addEventListener("change", (event) => {
     const item = cards.get(event.target.value);
     if (!item || item.id === round?.item.id) return;
+    if (isNumbered()) skipNumbered(round?.item);
     begin(item);
     focusRound();
   });
@@ -755,6 +824,18 @@
     if (task) startTask(task);
   });
   $("study-empty-action").addEventListener("click", () => {
+    if (isNumbered()) {
+      const remaining = numberedItems().filter((item) => !wasChecked(item));
+      if (!remaining.length) {
+        location.hash = "practice";
+        return;
+      }
+      skipped = read(skippedKey, skipped);
+      for (const item of remaining) delete skipped[item.id];
+      write(skippedKey, skipped);
+      moveToNext();
+      return;
+    }
     if (selection === "vocab-pack") {
       openTraining("cards");
       return;
@@ -772,7 +853,10 @@
   });
   function nextExercise() {
     if (selection === "today") advanceGuided();
-    else moveToNext();
+    else {
+      if (isNumbered()) skipNumbered(round?.item);
+      moveToNext();
+    }
   }
   $("lesson-next").addEventListener("click", nextExercise);
   $("study-next").addEventListener("click", () => {
